@@ -155,6 +155,26 @@
     }, 60);
   }
 
+  function fetchRowsOnce(attempt) {
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 25000);
+    var url = attempt > 1 ? dataUrl + '?retry=' + Date.now() : dataUrl;
+    return fetch(url, { signal: controller.signal })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        clearTimeout(timer);
+        if (!data || !Array.isArray(data.rows)) throw new Error('invalid data');
+        return data.rows;
+      })
+      .catch(function (err) {
+        clearTimeout(timer);
+        throw err;
+      });
+  }
+
   function expand() {
     if (state === 'loading' || state === 'expanded') return;
     if (cachedRows) {
@@ -166,21 +186,18 @@
     updateButton();
     setStatus('正在加载全部 ' + formatNumber(total) + ' 行数据…');
 
-    var controller = new AbortController();
-    var timer = setTimeout(function () { controller.abort(); }, 30000);
-    fetch(dataUrl, { signal: controller.signal })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
+    fetchRowsOnce(1)
+      .catch(function () {
+        setStatus('正在重试加载全部 ' + formatNumber(total) + ' 行数据…');
+        return new Promise(function (resolve) { setTimeout(resolve, 600); }).then(function () {
+          return fetchRowsOnce(2);
+        });
       })
-      .then(function (data) {
-        clearTimeout(timer);
-        if (!data || !Array.isArray(data.rows)) throw new Error('invalid data');
-        cachedRows = data.rows;
+      .then(function (rows) {
+        cachedRows = rows;
         showExpanded();
       })
       .catch(function (err) {
-        clearTimeout(timer);
         state = 'error';
         wrapper.classList.remove('is-expanded');
         setStatus('完整数据加载失败，请点击上方链接下载 Excel 查看全部 ' + formatNumber(total) + ' 行');
